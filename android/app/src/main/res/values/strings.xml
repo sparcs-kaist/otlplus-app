@@ -18,7 +18,7 @@
     <string name="next_lecture_professor_preview">○○○ 교수님</string>
     <string name="placeholder">{placeholder}</string>
     <string name="widget_choose_timetable">위젯 시간표 선택</string>
-    <string name="widget_my_timetable">내 시간표</string>
+    <string name="widget_my_timetable">학사 시간표</string>
     <string name="widget_unnamed_timetable">이름 없음</string>
     <string name="widget_previous_timetable">기존에 선택한 시간표</string>
     <string name="widget_loading">시간표를 불러오는 중…</string>

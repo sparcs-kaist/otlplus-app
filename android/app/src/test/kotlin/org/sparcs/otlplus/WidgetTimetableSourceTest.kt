@@ -9,29 +9,27 @@ import org.sparcs.otlplus.api.ApiLoadResult
 
 class WidgetTimetableSourceTest {
     @Test
-    fun `saved detail without items fetches v2 custom blocks`() {
+    fun `saved detail reads custom blocks from items response`() {
         val urls = mutableListOf<String>()
         val source = WidgetTimetableSource({ url ->
             urls += url
-            ApiLoadResult(body = if (url.endsWith("/custom-blocks"))
-                """{"custom_blocks":[{"id":1,"block_name":"Study","place":"Library","times":[{"day":0,"begin":600,"end":660}]}]}"""
-                else """{"lectures":[]}""")
+            ApiLoadResult(body =
+                """{"lectures":[],"customBlocks":[{"id":1,"block_name":"Study","place":"Library","times":[{"day":0,"begin":600,"end":660}]}]}""")
         })
         val table = org.sparcs.otlplus.api.TimetableData(source.timetable(72, null).body!!)
         assertEquals("Study", table.schedule.single().name)
-        assertEquals(listOf("https://otl.sparcs.org/api/v2/timetables/72",
-            "https://otl.sparcs.org/api/v2/timetables/72/custom-blocks"), urls)
+        assertEquals(listOf("https://otl.sparcs.org/api/v2/timetables/72/items"), urls)
     }
 
     @Test
     fun `my timetable uses current semester while saved timetable uses stable id`() {
         val urls = mutableListOf<String>()
-        val source = WidgetTimetableSource({ url -> urls += url; ApiLoadResult(body = "{\"lectures\":[],\"timetableItems\":[]}") })
+        val source = WidgetTimetableSource({ url -> urls += url; ApiLoadResult(body = "{\"lectures\":[],\"customBlocks\":[]}") })
         source.timetable(0, WidgetSemester(2026, 3))
         source.timetable(72, null)
         assertEquals(listOf(
             "https://otl.sparcs.org/api/v2/timetables/my-timetable?year=2026&semester=3",
-            "https://otl.sparcs.org/api/v2/timetables/72",
+            "https://otl.sparcs.org/api/v2/timetables/72/items",
         ), urls)
     }
 
@@ -56,8 +54,8 @@ class WidgetTimetableSourceTest {
     @Test
     fun `different widget selections resolve independently`() {
         val source = WidgetTimetableSource({ url ->
-            if (url.endsWith("/13")) ApiLoadResult(failure = ApiLoadFailure.UNAVAILABLE)
-            else ApiLoadResult(body = "{\"lectures\":[],\"timetableItems\":[]}")
+            if (url.endsWith("/13/items")) ApiLoadResult(failure = ApiLoadFailure.UNAVAILABLE)
+            else ApiLoadResult(body = "{\"lectures\":[],\"customBlocks\":[]}")
         })
         assertNull(source.timetable(13, null).body)
         assertNotNull(source.timetable(72, null).body)
@@ -68,7 +66,7 @@ class WidgetTimetableSourceTest {
         val source = WidgetTimetableSource({ url ->
             urls += url
             if (url.endsWith("/current")) ApiLoadResult(failure = ApiLoadFailure.UNAVAILABLE)
-            else ApiLoadResult(body = "{\"lectures\":[],\"timetableItems\":[]}")
+            else ApiLoadResult(body = "{\"lectures\":[],\"customBlocks\":[]}")
         })
         val loaded = source.loadSelections(listOf(0, 72, 72))
         assertNull(loaded.getValue(0).body)

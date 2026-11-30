@@ -5,6 +5,7 @@ import "package:dio/dio.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:otlplus/constants/enums.dart";
 import "package:otlplus/models/classtime.dart";
+import "package:otlplus/models/custom_block.dart";
 import "package:otlplus/models/lecture.dart";
 import "package:otlplus/models/semester.dart";
 import "package:otlplus/models/time.dart";
@@ -13,12 +14,21 @@ import "package:otlplus/models/user.dart";
 import "package:otlplus/providers/timetable_model.dart";
 import "package:otlplus/repositories/timetable_repository.dart";
 
-class RepositoryUpdateCall {
-  const RepositoryUpdateCall(this.summary, this.lectureId, this.action);
-
+class RepositoryItemsCall {
+  const RepositoryItemsCall({
+    required this.summary,
+    required this.addedLectureIds,
+    required this.addedCustomBlocks,
+    required this.deletedLectureIds,
+    required this.deletedCustomBlockIds,
+    required this.updatedCustomBlocks,
+  });
   final TimetableListItem summary;
-  final int lectureId;
-  final TimetableLectureAction action;
+  final List<int> addedLectureIds;
+  final List<CustomBlock> addedCustomBlocks;
+  final List<int> deletedLectureIds;
+  final List<int> deletedCustomBlockIds;
+  final List<CustomBlock> updatedCustomBlocks;
 }
 
 class FakeTimetableRepository extends TimetableRepository {
@@ -30,8 +40,11 @@ class FakeTimetableRepository extends TimetableRepository {
   final myTimetableCalls = <(int, int)>[];
   Timetable myTimetable = Timetable(id: -1, lectures: <Lecture>[]);
   Completer<Timetable>? myTimetableCompleter;
-  final createCalls = <({int year, int semester, List<int> lectureIds})>[];
-  final updateCalls = <RepositoryUpdateCall>[];
+  final createCalls =
+      <
+        ({int year, int semester, List<int> lectureIds, int? sourceTimetableId})
+      >[];
+  final updateCalls = <RepositoryItemsCall>[];
   final deleteCalls = <int>[];
   final lecturesById = <int, Lecture>{};
   final serverTimetables = <int, Timetable>{};
@@ -75,12 +88,14 @@ class FakeTimetableRepository extends TimetableRepository {
   Future<int> create({
     required int year,
     required int semester,
-    required List<int> lectureIds,
+    List<int> lectureIds = const <int>[],
+    int? sourceTimetableId,
   }) async {
     createCalls.add((
       year: year,
       semester: semester,
       lectureIds: List<int>.of(lectureIds),
+      sourceTimetableId: sourceTimetableId,
     ));
     final error = createError;
     if (error != null) throw error;
@@ -88,23 +103,51 @@ class FakeTimetableRepository extends TimetableRepository {
   }
 
   @override
-  Future<Timetable> updateLecture({
+  Future<Timetable> updateItems({
     required TimetableListItem summary,
-    required int lectureId,
-    required TimetableLectureAction action,
+    List<int> addedLectureIds = const <int>[],
+    List<CustomBlock> addedCustomBlocks = const <CustomBlock>[],
+    List<int> deletedLectureIds = const <int>[],
+    List<int> deletedCustomBlockIds = const <int>[],
+    List<CustomBlock> updatedCustomBlocks = const <CustomBlock>[],
   }) async {
-    updateCalls.add(RepositoryUpdateCall(summary, lectureId, action));
+    updateCalls.add(
+      RepositoryItemsCall(
+        summary: summary,
+        addedLectureIds: List<int>.of(addedLectureIds),
+        addedCustomBlocks: List<CustomBlock>.of(addedCustomBlocks),
+        deletedLectureIds: List<int>.of(deletedLectureIds),
+        deletedCustomBlockIds: List<int>.of(deletedCustomBlockIds),
+        updatedCustomBlocks: List<CustomBlock>.of(updatedCustomBlocks),
+      ),
+    );
     final current = serverTimetables[summary.id]!;
-    final lectures = List<Lecture>.of(current.lectures);
-    switch (action) {
-      case TimetableLectureAction.add:
-        lectures.add(lecturesById[lectureId]!);
-        break;
-      case TimetableLectureAction.delete:
-        lectures.removeWhere((lecture) => lecture.id == lectureId);
-        break;
+    final lectures = List<Lecture>.of(current.lectures)
+      ..removeWhere((lecture) => deletedLectureIds.contains(lecture.id))
+      ..addAll(addedLectureIds.map((id) => lecturesById[id]!));
+    final customBlocks = List<CustomBlock>.of(current.customBlocks)
+      ..removeWhere((block) => deletedCustomBlockIds.contains(block.id));
+    for (final updated in updatedCustomBlocks) {
+      final index = customBlocks.indexWhere((block) => block.id == updated.id);
+      if (index >= 0) customBlocks[index] = updated;
     }
-    final updated = Timetable(id: summary.id, lectures: lectures);
+    var nextId = customBlocks.fold<int>(
+      0,
+      (maxId, block) => block.id > maxId ? block.id : maxId,
+    );
+    for (final added in addedCustomBlocks) {
+      customBlocks.add(
+        CustomBlock.fromJson(<String, dynamic>{
+          "id": ++nextId,
+          ...added.toPayload(),
+        }),
+      );
+    }
+    final updated = Timetable(
+      id: summary.id,
+      lectures: lectures,
+      customBlocks: customBlocks,
+    );
     serverTimetables[summary.id] = updated;
     return updated;
   }
@@ -407,8 +450,10 @@ void main() {
     expect(result, TimetableAddResult.added);
     expect(repository.updateCalls, hasLength(1));
     expect(repository.updateCalls.single.summary.id, 7);
-    expect(repository.updateCalls.single.lectureId, secondLecture.id);
-    expect(repository.updateCalls.single.action, TimetableLectureAction.add);
+    expect(repository.updateCalls.single.addedLectureIds, <int>[
+      secondLecture.id,
+    ]);
+    expect(repository.updateCalls.single.deletedLectureIds, isEmpty);
     expect(model.currentTimetable.lectures, <Lecture>[
       firstLecture,
       secondLecture,
@@ -429,8 +474,10 @@ void main() {
 
     expect(repository.updateCalls, hasLength(1));
     expect(repository.updateCalls.single.summary.id, 7);
-    expect(repository.updateCalls.single.lectureId, firstLecture.id);
-    expect(repository.updateCalls.single.action, TimetableLectureAction.delete);
+    expect(repository.updateCalls.single.addedLectureIds, isEmpty);
+    expect(repository.updateCalls.single.deletedLectureIds, <int>[
+      firstLecture.id,
+    ]);
     expect(model.currentTimetable.lectures, <Lecture>[secondLecture]);
   });
 
@@ -474,13 +521,13 @@ void main() {
     );
 
     expect(result, TimetableAddResult.added);
-    expect(
-      repository.updateCalls.map((call) => (call.lectureId, call.action)),
-      <(int, TimetableLectureAction)>[
-        (firstLecture.id, TimetableLectureAction.delete),
-        (overlapping.id, TimetableLectureAction.add),
-      ],
-    );
+    expect(repository.updateCalls, hasLength(1));
+    expect(repository.updateCalls.single.deletedLectureIds, <int>[
+      firstLecture.id,
+    ]);
+    expect(repository.updateCalls.single.addedLectureIds, <int>[
+      overlapping.id,
+    ]);
     expect(model.currentTimetable.lectures, <Lecture>[
       secondLecture,
       overlapping,
@@ -519,6 +566,91 @@ void main() {
     expect(model.timetables.map((timetable) => timetable.id), <int>[-1, 1, 9]);
     expect(model.currentTimetable.id, 9);
     expect(model.selectedIndex, 2);
+  });
+
+  test(
+    "my timetable clone adds custom blocks with grouped items patch",
+    () async {
+      const block = CustomBlock(
+        name: "Study",
+        place: "Library",
+        day: 0,
+        begin: 600,
+        end: 660,
+      );
+      final existingSummary = _summary(1, order: 0);
+      final createdSummary = _summary(9, order: 1);
+      repository.createdIds.add(9);
+      repository.serverTimetables[9] = Timetable(
+        id: 9,
+        lectures: <Lecture>[firstLecture],
+      );
+      repository.collections
+        ..add(
+          TimetableCollection(
+            summaries: <TimetableListItem>[existingSummary],
+            timetables: <Timetable>[Timetable(id: 1, lectures: <Lecture>[])],
+          ),
+        )
+        ..add(
+          TimetableCollection(
+            summaries: <TimetableListItem>[existingSummary, createdSummary],
+            timetables: <Timetable>[
+              Timetable(id: 1, lectures: <Lecture>[]),
+              Timetable(id: 9, lectures: <Lecture>[]),
+            ],
+            loadedTimetableIds: const <int>{},
+          ),
+        );
+      await model.loadSemesters(user: user, semesters: <Semester>[semester]);
+
+      expect(
+        await model.createTimetable(
+          lectures: <Lecture>[firstLecture],
+          customBlocks: const <CustomBlock>[block],
+        ),
+        isTrue,
+      );
+
+      expect(repository.createCalls.single.lectureIds, <int>[firstLecture.id]);
+      expect(repository.updateCalls, hasLength(1));
+      expect(repository.updateCalls.single.summary.id, 9);
+      expect(repository.updateCalls.single.addedCustomBlocks, <CustomBlock>[
+        block,
+      ]);
+      expect(model.currentTimetable.customBlocks.single.name, "Study");
+    },
+  );
+
+  test("saved timetable clone forwards sourceTimetableId", () async {
+    final sourceSummary = _summary(7, order: 0);
+    final copiedSummary = _summary(9, order: 1);
+    repository.createdIds.add(9);
+    repository.collections
+      ..add(
+        TimetableCollection(
+          summaries: <TimetableListItem>[sourceSummary],
+          timetables: <Timetable>[
+            Timetable(id: 7, lectures: <Lecture>[firstLecture]),
+          ],
+        ),
+      )
+      ..add(
+        TimetableCollection(
+          summaries: <TimetableListItem>[sourceSummary, copiedSummary],
+          timetables: <Timetable>[
+            Timetable(id: 7, lectures: <Lecture>[firstLecture]),
+            Timetable(id: 9, lectures: <Lecture>[firstLecture]),
+          ],
+        ),
+      );
+    await model.loadSemesters(user: user, semesters: <Semester>[semester]);
+
+    expect(await model.createTimetable(sourceTimetableId: 7), isTrue);
+
+    expect(repository.createCalls.single.lectureIds, isEmpty);
+    expect(repository.createCalls.single.sourceTimetableId, 7);
+    expect(model.currentTimetable.id, 9);
   });
 
   test(

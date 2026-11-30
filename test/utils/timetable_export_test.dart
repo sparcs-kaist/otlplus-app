@@ -48,7 +48,7 @@ void main() {
       final bytes = TimetableExport.calendar(
         lectures: [lecture(1)],
         semester: semester,
-        name: '내 시간표',
+        name: '학사 시간표',
         language: 'ko',
         now: DateTime.utc(2026),
       );

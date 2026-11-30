@@ -378,10 +378,14 @@ class _TimetablePageState extends State<TimetablePage> {
     BuildContext context,
     TimetableModel model,
   ) async {
-    final copied = await model.createTimetable(
-      lectures: List.of(model.currentTimetable.lectures),
-      customBlocks: List.of(model.currentTimetable.customBlocks),
-    );
+    final copied = model.isMyTimetable
+        ? await model.createTimetable(
+            lectures: List.of(model.currentTimetable.lectures),
+            customBlocks: List.of(model.currentTimetable.customBlocks),
+          )
+        : await model.createTimetable(
+            sourceTimetableId: model.currentTimetable.id,
+          );
     if (!copied && context.mounted) {
       ScaffoldMessenger.of(
         context,

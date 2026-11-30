@@ -146,6 +146,7 @@ void main() {
     test('accepts an empty lectures list', () {
       final timetable = Timetable.fromV2Detail(<String, dynamic>{
         'lectures': <dynamic>[],
+        'customBlocks': <dynamic>[],
       }, summary: summary);
 
       expect(timetable.id, summary.id);
@@ -163,6 +164,7 @@ void main() {
       expect(
         () => Timetable.fromV2Detail(<String, dynamic>{
           'lectures': <dynamic>[<String, dynamic>{}],
+          'customBlocks': <dynamic>[],
         }, summary: summary),
         throwsA(isA<TypeError>()),
       );
@@ -186,7 +188,7 @@ void main() {
 
     test('accepts an empty lectures list', () {
       final timetable = Timetable.fromV2MyTimetable(
-        <String, dynamic>{'lectures': <dynamic>[]},
+        <String, dynamic>{'lectures': <dynamic>[], 'customBlocks': <dynamic>[]},
         year: 2026,
         semester: 3,
       );

@@ -76,7 +76,7 @@
   },
   "timetable": {
     "unnamed": "이름 없음",
-    "my_tab": "내 시간표",
+    "my_tab": "학사 시간표",
     "tab": "시간표 {}",
     "dialog": {
       "add_lecture": "수업 추가",

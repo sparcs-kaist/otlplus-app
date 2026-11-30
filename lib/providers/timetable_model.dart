@@ -58,6 +58,7 @@ class TimetableModel extends ChangeNotifier {
         Timetable(id: -1, lectures: []),
         Timetable(id: 1, lectures: []),
       ];
+      _loadedTimetableIds.addAll(_summaries.map((summary) => summary.id));
       _selectedSemesterIndex = 0;
       _isLoaded = true;
     }
@@ -241,8 +242,9 @@ class TimetableModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      // My timetable may be unavailable for a past term. Saved timetable
-      // errors must remain visible, and browsing must never create records.
+      // The academic timetable may be unavailable for a past term.
+      // Saved timetable errors must remain visible, and browsing must never
+      // create records.
       final results = await Future.wait<Object?>(<Future<Object?>>[
         _fetchMyTimetableLenient(semester.year, semester.semester),
         _repository.fetchBySemester(semester.year, semester.semester),
@@ -324,7 +326,8 @@ class TimetableModel extends ChangeNotifier {
 
   Future<bool> createTimetable({
     List<Lecture>? lectures,
-    List<CustomBlock> customBlocks = const [],
+    List<CustomBlock> customBlocks = const <CustomBlock>[],
+    int? sourceTimetableId,
   }) async {
     if (_semesters.isEmpty || !_isLoaded || _timetables.isEmpty) return false;
     final semester = selectedSemester;
@@ -337,14 +340,40 @@ class TimetableModel extends ChangeNotifier {
         lectureIds: (lectures ?? <Lecture>[])
             .map((lecture) => lecture.id)
             .toList(growable: false),
+        sourceTimetableId: sourceTimetableId,
       );
-      for (final block in customBlocks) {
-        await _repository.customBlocks.create(id, block);
+      Timetable? createdTimetable;
+      if (customBlocks.isNotEmpty) {
+        createdTimetable = await _repository.updateItems(
+          summary: TimetableListItem(
+            id: id,
+            name: '',
+            year: semester.year,
+            semester: semester.semester,
+            timeTableOrder: 0,
+          ),
+          addedCustomBlocks: customBlocks,
+        );
       }
-      final collection = await _repository.fetchBySemester(
+      var collection = await _repository.fetchBySemester(
         semester.year,
         semester.semester,
       );
+      if (createdTimetable != null) {
+        final index = collection.summaries.indexWhere(
+          (summary) => summary.id == id,
+        );
+        if (index < 0) {
+          throw StateError('Created timetable was not returned by the server');
+        }
+        final timetables = List<Timetable>.of(collection.timetables);
+        timetables[index] = createdTimetable;
+        collection = TimetableCollection(
+          summaries: collection.summaries,
+          timetables: timetables,
+          loadedTimetableIds: <int>{...collection.loadedTimetableIds, id},
+        );
+      }
       if (requestId != _loadRequestId) return true;
       _applyCollection(_timetables.first, collection, preferredTimetableId: id);
       await _loadSelectedTimetable(_selectedTimetableIndex);
@@ -389,59 +418,40 @@ class TimetableModel extends ChangeNotifier {
       (other) => other.id != block.id && other.overlaps(block),
     ))
       return false;
-    return _mutateCustomBlocks(timetableId, (blocks) async {
-      if (block.id == 0) {
-        final id = await _repository.customBlocks.create(timetableId, block);
-        return [
-          ...blocks,
-          CustomBlock.fromJson({'id': id, ...block.toPayload()}),
-        ];
-      } else {
-        final updated = await _repository.customBlocks.update(
-          timetableId,
-          block,
-        );
-        return blocks
-            .map((other) => other.id == block.id ? updated : other)
-            .toList();
-      }
-    });
+    return _mutateCustomBlocks(
+      timetableId,
+      addedCustomBlocks: block.id == 0 ? <CustomBlock>[block] : const [],
+      updatedCustomBlocks: block.id == 0 ? const [] : <CustomBlock>[block],
+    );
   }
 
   Future<bool> deleteCustomBlock(int timetableId, int blockId) =>
-      _mutateCustomBlocks(timetableId, (blocks) async {
-        await _repository.customBlocks.delete(timetableId, blockId);
-        return blocks.where((block) => block.id != blockId).toList();
-      });
+      _mutateCustomBlocks(timetableId, deletedCustomBlockIds: <int>[blockId]);
 
   Future<bool> _mutateCustomBlocks(
-    int timetableId,
-    Future<List<CustomBlock>> Function(List<CustomBlock>) action,
-  ) async {
+    int timetableId, {
+    List<CustomBlock> addedCustomBlocks = const <CustomBlock>[],
+    List<int> deletedCustomBlockIds = const <int>[],
+    List<CustomBlock> updatedCustomBlocks = const <CustomBlock>[],
+  }) async {
     if (_customBlocksBusy ||
         _lectureMutationBusy ||
         !_hasEditableTimetable ||
         currentTimetable.id != timetableId)
       return false;
     final requestId = _loadRequestId;
-    final previousBlocks = currentTimetable.customBlocks;
+    final summary = _currentSummary;
     _customBlocksBusy = true;
     _error = null;
     notifyListeners();
     try {
-      final blocks = await action(previousBlocks);
-      if (requestId == _loadRequestId) {
-        final index = _timetables.indexWhere(
-          (table) => table.id == timetableId,
-        );
-        if (index > 0) {
-          _timetables[index] = Timetable(
-            id: timetableId,
-            lectures: _timetables[index].lectures,
-            customBlocks: blocks,
-          );
-        }
-      }
+      final updated = await _repository.updateItems(
+        summary: summary,
+        addedCustomBlocks: addedCustomBlocks,
+        deletedCustomBlockIds: deletedCustomBlockIds,
+        updatedCustomBlocks: updatedCustomBlocks,
+      );
+      _replaceTimetable(updated, requestId);
       return true;
     } catch (exception) {
       if (requestId == _loadRequestId) _error = exception;
@@ -470,18 +480,12 @@ class TimetableModel extends ChangeNotifier {
 
     _lectureMutationBusy = true;
     try {
-      for (final overlap in overlaps) {
-        final updated = await _repository.updateLecture(
-          summary: summary,
-          lectureId: overlap.id,
-          action: TimetableLectureAction.delete,
-        );
-        _replaceTimetable(updated, requestId);
-      }
-      final updated = await _repository.updateLecture(
+      final updated = await _repository.updateItems(
         summary: summary,
-        lectureId: lecture.id,
-        action: TimetableLectureAction.add,
+        addedLectureIds: <int>[lecture.id],
+        deletedLectureIds: overlaps
+            .map((overlap) => overlap.id)
+            .toList(growable: false),
       );
       _replaceTimetable(updated, requestId);
       notifyListeners();
@@ -503,10 +507,9 @@ class TimetableModel extends ChangeNotifier {
     _lectureMutationBusy = true;
     try {
       _error = null;
-      final updated = await _repository.updateLecture(
+      final updated = await _repository.updateItems(
         summary: summary,
-        lectureId: lecture.id,
-        action: TimetableLectureAction.delete,
+        deletedLectureIds: <int>[lecture.id],
       );
       _replaceTimetable(updated, requestId);
       notifyListeners();
@@ -622,7 +625,7 @@ class TimetableModel extends ChangeNotifier {
       final exportName =
           name ??
           (isMyTimetable
-              ? (language == 'ko' ? '내 시간표' : 'My timetable')
+              ? (language == 'ko' ? '학사 시간표' : 'Academic Timetable')
               : _currentSummary.name.trim().isEmpty
               ? (language == 'ko' ? '이름 없음' : 'Untitled')
               : _currentSummary.name);
