@@ -1,7 +1,7 @@
 import "package:dio/dio.dart";
 import "package:otlplus/constants/url.dart";
+import "package:otlplus/models/custom_block.dart";
 import "package:otlplus/models/timetable.dart";
-import "package:otlplus/repositories/custom_block_repository.dart";
 
 class TimetableCollection {
   TimetableCollection({
@@ -19,14 +19,10 @@ class TimetableCollection {
   final Set<int> loadedTimetableIds;
 }
 
-enum TimetableLectureAction { add, delete }
-
 class TimetableRepository {
-  TimetableRepository(this._dio, {CustomBlockRepository? customBlocks})
-    : customBlocks = customBlocks ?? CustomBlockRepository(_dio);
+  TimetableRepository(this._dio);
 
   final Dio _dio;
-  final CustomBlockRepository customBlocks;
 
   Future<TimetableCollection> fetchBySemester(int year, int semester) async {
     _validateYear(year);
@@ -74,18 +70,30 @@ class TimetableRepository {
   Future<int> create({
     required int year,
     required int semester,
-    required List<int> lectureIds,
+    List<int> lectureIds = const <int>[],
+    int? sourceTimetableId,
   }) async {
     _validateYear(year);
     _validateSemester(semester);
     _validateIds(lectureIds, "lectureIds");
+    if (sourceTimetableId != null) {
+      _validatePositiveId(sourceTimetableId, "sourceTimetableId");
+      if (lectureIds.isNotEmpty) {
+        throw ArgumentError(
+          "lectureIds and sourceTimetableId cannot be used together",
+        );
+      }
+    }
 
     final response = await _dio.post<Map<String, dynamic>>(
       API_V2_TIMETABLES_URL,
       data: <String, dynamic>{
         "year": year,
         "semester": semester,
-        "lectureIds": List<int>.of(lectureIds),
+        if (sourceTimetableId == null)
+          "lectureIds": List<int>.of(lectureIds)
+        else
+          "sourceTimetableId": sourceTimetableId,
       },
     );
     final data = response.data as Map<String, dynamic>;
@@ -94,21 +102,77 @@ class TimetableRepository {
     return id;
   }
 
-  Future<Timetable> updateLecture({
+  Future<Timetable> updateItems({
     required TimetableListItem summary,
-    required int lectureId,
-    required TimetableLectureAction action,
+    List<int> addedLectureIds = const <int>[],
+    List<CustomBlock> addedCustomBlocks = const <CustomBlock>[],
+    List<int> deletedLectureIds = const <int>[],
+    List<int> deletedCustomBlockIds = const <int>[],
+    List<CustomBlock> updatedCustomBlocks = const <CustomBlock>[],
   }) async {
-    _validatePositiveId(lectureId, "lectureId");
-    final path = API_V2_TIMETABLE_DETAIL_URL.replaceFirst(
+    _validateIds(addedLectureIds, "addedLectureIds");
+    _validateIds(deletedLectureIds, "deletedLectureIds");
+    _validateIds(deletedCustomBlockIds, "deletedCustomBlockIds");
+    for (var index = 0; index < addedCustomBlocks.length; index++) {
+      if (!addedCustomBlocks[index].isValid) {
+        throw ArgumentError.value(
+          addedCustomBlocks[index],
+          "addedCustomBlocks[$index]",
+          "must be valid",
+        );
+      }
+    }
+    for (var index = 0; index < updatedCustomBlocks.length; index++) {
+      final block = updatedCustomBlocks[index];
+      if (!block.isValid || block.id <= 0) {
+        throw ArgumentError.value(
+          block,
+          "updatedCustomBlocks[$index]",
+          "must have a positive id and valid fields",
+        );
+      }
+    }
+    if (addedLectureIds.isEmpty &&
+        addedCustomBlocks.isEmpty &&
+        deletedLectureIds.isEmpty &&
+        deletedCustomBlockIds.isEmpty &&
+        updatedCustomBlocks.isEmpty) {
+      throw ArgumentError("At least one timetable item edit is required");
+    }
+
+    final path = API_V2_TIMETABLE_ITEMS_URL.replaceFirst(
       "{id}",
       summary.id.toString(),
     );
-    await _dio.patch<Map<String, dynamic>>(
+    final response = await _dio.patch<Map<String, dynamic>>(
       path,
-      data: <String, dynamic>{"lectureId": lectureId, "action": action.name},
+      data: <String, dynamic>{
+        "adds": <String, dynamic>{
+          "lectureIds": List<int>.of(addedLectureIds),
+          "customBlocks": addedCustomBlocks
+              .map((block) => block.toCreatePayload())
+              .toList(),
+        },
+        "deletes": <String, dynamic>{
+          "lectureIds": List<int>.of(deletedLectureIds),
+          "customBlockIds": List<int>.of(deletedCustomBlockIds),
+        },
+        "updates": <String, dynamic>{
+          "customBlocks": updatedCustomBlocks
+              .map(
+                (block) => <String, dynamic>{
+                  "id": block.id,
+                  ...block.toPayload(),
+                },
+              )
+              .toList(),
+        },
+      },
     );
-    return fetchDetail(summary);
+    return Timetable.fromV2Detail(
+      response.data as Map<String, dynamic>,
+      summary: summary,
+    );
   }
 
   Future<void> delete(int id) async {
@@ -121,17 +185,12 @@ class TimetableRepository {
 
   Future<Timetable> fetchDetail(TimetableListItem summary) async {
     final response = await _dio.get<Map<String, dynamic>>(
-      API_V2_TIMETABLE_DETAIL_URL.replaceFirst("{id}", summary.id.toString()),
+      API_V2_TIMETABLE_ITEMS_URL.replaceFirst("{id}", summary.id.toString()),
     );
-    final timetable = Timetable.fromV2Detail(
+    return Timetable.fromV2Detail(
       response.data as Map<String, dynamic>,
       summary: summary,
     );
-    // Older deployed detail responses omit timetableItems.
-    if (!response.data!.containsKey('timetableItems')) {
-      timetable.customBlocks = await customBlocks.fetch(summary.id);
-    }
-    return timetable;
   }
 }
 

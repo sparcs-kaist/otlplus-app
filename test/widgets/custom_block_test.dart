@@ -4,8 +4,8 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:otlplus/models/custom_block.dart';
+import 'package:otlplus/models/timetable.dart' as model;
 import 'package:otlplus/providers/timetable_model.dart';
-import 'package:otlplus/repositories/custom_block_repository.dart';
 import 'package:otlplus/repositories/timetable_repository.dart';
 import 'package:otlplus/widgets/custom_block_dialog.dart';
 import 'package:otlplus/widgets/custom_block_tile.dart';
@@ -13,29 +13,49 @@ import 'package:otlplus/widgets/timetable.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/extensions.dart';
 
-class MemoryBlocks extends CustomBlockRepository {
-  MemoryBlocks() : super(Dio());
+class MemoryTimetableRepository extends TimetableRepository {
+  MemoryTimetableRepository() : super(Dio());
   bool fails = false;
   int writes = 0;
   Completer<void>? gate;
+  model.Timetable server = model.Timetable(id: 1, lectures: const []);
+
   @override
-  Future<int> create(int timetableId, CustomBlock block) async {
+  Future<model.Timetable> updateItems({
+    required model.TimetableListItem summary,
+    List<int> addedLectureIds = const <int>[],
+    List<CustomBlock> addedCustomBlocks = const <CustomBlock>[],
+    List<int> deletedLectureIds = const <int>[],
+    List<int> deletedCustomBlockIds = const <int>[],
+    List<CustomBlock> updatedCustomBlocks = const <CustomBlock>[],
+  }) async {
     await gate?.future;
     if (fails) throw StateError('offline');
-    return ++writes;
-  }
-
-  @override
-  Future<CustomBlock> update(int timetableId, CustomBlock block) async {
-    if (fails) throw StateError('offline');
     writes++;
-    return block;
-  }
-
-  @override
-  Future<void> delete(int timetableId, int blockId) async {
-    if (fails) throw StateError('offline');
-    writes++;
+    final blocks = List<CustomBlock>.of(server.customBlocks)
+      ..removeWhere((block) => deletedCustomBlockIds.contains(block.id));
+    for (final updated in updatedCustomBlocks) {
+      final index = blocks.indexWhere((block) => block.id == updated.id);
+      if (index >= 0) blocks[index] = updated;
+    }
+    var nextId = blocks.fold<int>(
+      0,
+      (maxId, block) => block.id > maxId ? block.id : maxId,
+    );
+    for (final added in addedCustomBlocks) {
+      blocks.add(
+        CustomBlock.fromJson(<String, dynamic>{
+          'id': ++nextId,
+          ...added.toPayload(),
+        }),
+      );
+    }
+    server = model.Timetable(
+      id: summary.id,
+      lectures: server.lectures,
+      customBlocks: blocks,
+    );
+    return server;
   }
 }
 
@@ -44,14 +64,11 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await EasyLocalization.ensureInitialized();
   });
-  late MemoryBlocks repository;
+  late MemoryTimetableRepository repository;
   late TimetableModel model;
   setUp(() {
-    repository = MemoryBlocks();
-    model = TimetableModel(
-      repository: TimetableRepository(Dio(), customBlocks: repository),
-      forTest: true,
-    )..setIndex(1);
+    repository = MemoryTimetableRepository();
+    model = TimetableModel(repository: repository, forTest: true)..setIndex(1);
   });
   tearDown(() => model.dispose());
 

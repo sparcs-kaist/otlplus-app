@@ -35,6 +35,12 @@ List<Lecture> _lecturesFromV2(
       .toList();
 }
 
+List<CustomBlock> _customBlocksFromV2(Map<String, dynamic> json) {
+  return (json['customBlocks'] as List<dynamic>)
+      .map((block) => CustomBlock.fromJson(block as Map<String, dynamic>))
+      .toList();
+}
+
 class TimetableListItem {
   final int id;
   final String name;
@@ -84,14 +90,7 @@ class Timetable {
   }) {
     return Timetable(
       id: summary.id,
-      customBlocks: (json['timetableItems'] as List<dynamic>? ?? [])
-          .where((item) => (item as Map<String, dynamic>)['kind'] == 'custom')
-          .map(
-            (item) => CustomBlock.fromJson(
-              (item as Map<String, dynamic>)['data'] as Map<String, dynamic>,
-            ),
-          )
-          .toList(),
+      customBlocks: _customBlocksFromV2(json),
       lectures: _lecturesFromV2(
         json,
         year: summary.year,
@@ -108,6 +107,7 @@ class Timetable {
     return Timetable(
       id: -1,
       lectures: _lecturesFromV2(json, year: year, semester: semester),
+      customBlocks: _customBlocksFromV2(json),
     );
   }
 

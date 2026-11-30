@@ -6,6 +6,7 @@ import "dart:typed_data";
 import "package:dio/dio.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:otlplus/constants/url.dart";
+import "package:otlplus/models/custom_block.dart";
 import "package:otlplus/models/timetable.dart";
 import "package:otlplus/repositories/timetable_repository.dart";
 
@@ -209,18 +210,18 @@ void main() {
     });
   });
 
-  test('fetchDetail parses custom items', () async {
-    final summary = TimetableListItem.fromV2Json(
-      (listFixture['timetables'] as List<dynamic>).single
-          as Map<String, dynamic>,
-    );
-    final id = summary.id;
-    adapter.register('GET', '/$API_V2_TIMETABLES_URL/$id', {
-      ...detailFixture,
-      'timetableItems': [
-        {
-          'kind': 'custom',
-          'data': {
+  test(
+    'fetchDetail reads lectures and customBlocks from items endpoint',
+    () async {
+      final summary = TimetableListItem.fromV2Json(
+        (listFixture['timetables'] as List<dynamic>).single
+            as Map<String, dynamic>,
+      );
+      final id = summary.id;
+      adapter.register('GET', '/$API_V2_TIMETABLES_URL/$id/items', {
+        ...detailFixture,
+        'customBlocks': [
+          {
             'id': 12,
             'block_name': 'Study',
             'place': '',
@@ -232,31 +233,11 @@ void main() {
               {'day': 6, 'begin': 0, 'end': 60},
             ],
           },
-        },
-      ],
-    });
-    final result = await repository.fetchDetail(summary);
-    expect(result.customBlocks.single.occurrences, hasLength(2));
-    expect(adapter.requests, hasLength(1));
-  });
-
-  test(
-    'older detail loads custom blocks through collection endpoint',
-    () async {
-      final summary = TimetableListItem.fromV2Json(
-        (listFixture['timetables'] as List<dynamic>).single
-            as Map<String, dynamic>,
-      );
-      final id = summary.id;
-      adapter.register('GET', '/$API_V2_TIMETABLES_URL/$id', {'lectures': []});
-      adapter.register('GET', '/$API_V2_TIMETABLES_URL/$id/custom-blocks', {
-        'custom_blocks': [],
+        ],
       });
-      expect(
-        (await repository.fetchDetail(summary)).customBlocks,
-        isEmpty,
-      );
-      expect(adapter.requests, hasLength(2));
+      final result = await repository.fetchDetail(summary);
+      expect(result.customBlocks.single.occurrences, hasLength(2));
+      expect(adapter.requests, hasLength(1));
     },
   );
 
@@ -337,46 +318,81 @@ void main() {
     expect(adapter.requests, hasLength(1));
   });
 
-  for (final action in TimetableLectureAction.values) {
-    test(
-      "updateLecture ${action.name} patches then refetches the detail",
-      () async {
-        const summary = TimetableListItem(
-          id: 7,
-          name: "첫 시간표",
-          year: 2026,
-          semester: 3,
-          timeTableOrder: 0,
-        );
-        final path = API_V2_TIMETABLE_DETAIL_URL.replaceFirst("{id}", "7");
-        adapter.register("PATCH", "/$path", <String, dynamic>{"message": "ok"});
-        adapter.register("GET", "/$path", detailFixture);
+  test("create clones a saved timetable with sourceTimetableId", () async {
+    adapter.register("POST", "/$API_V2_TIMETABLES_URL", <String, dynamic>{
+      "id": 10,
+    });
 
-        final timetable = await repository.updateLecture(
-          summary: summary,
-          lectureId: 1921750,
-          action: action,
-        );
-
-        expect(timetable.id, summary.id);
-        expect(timetable.lectures.single.id, 1921750);
-        expect(adapter.requests, hasLength(2));
-        expect(
-          adapter.requests.map((request) => request.method).toList(),
-          <String>["PATCH", "GET"],
-        );
-        expect(
-          adapter.requests.map((request) => request.uri.path).toList(),
-          <String>["/$path", "/$path"],
-        );
-        expect(adapter.requests.first.data, <String, dynamic>{
-          "lectureId": 1921750,
-          "action": action.name,
-        });
-        expect(adapter.requests.last.data, isNull);
-      },
+    expect(
+      await repository.create(year: 2026, semester: 3, sourceTimetableId: 7),
+      10,
     );
-  }
+    expect(adapter.requests.single.data, <String, dynamic>{
+      "year": 2026,
+      "semester": 3,
+      "sourceTimetableId": 7,
+    });
+  });
+
+  test(
+    "updateItems sends grouped edits and uses the returned detail",
+    () async {
+      const summary = TimetableListItem(
+        id: 7,
+        name: "첫 시간표",
+        year: 2026,
+        semester: 3,
+        timeTableOrder: 0,
+      );
+      final path = API_V2_TIMETABLE_ITEMS_URL.replaceFirst("{id}", "7");
+      adapter.register("PATCH", "/$path", detailFixture);
+      const addedBlock = CustomBlock(
+        name: "Study",
+        place: "Library",
+        day: 0,
+        begin: 600,
+        end: 660,
+      );
+      const updatedBlock = CustomBlock(
+        id: 12,
+        name: "Project",
+        place: "Lab",
+        day: 1,
+        begin: 720,
+        end: 780,
+      );
+
+      final timetable = await repository.updateItems(
+        summary: summary,
+        addedLectureIds: const <int>[1921750],
+        addedCustomBlocks: const <CustomBlock>[addedBlock],
+        deletedLectureIds: const <int>[1921751],
+        deletedCustomBlockIds: const <int>[11],
+        updatedCustomBlocks: const <CustomBlock>[updatedBlock],
+      );
+
+      expect(timetable.id, summary.id);
+      expect(timetable.lectures.single.id, 1921750);
+      expect(adapter.requests, hasLength(1));
+      expect(adapter.requests.single.method, "PATCH");
+      expect(adapter.requests.single.uri.path, "/$path");
+      expect(adapter.requests.single.data, <String, dynamic>{
+        "adds": <String, dynamic>{
+          "lectureIds": <int>[1921750],
+          "customBlocks": <Map<String, dynamic>>[addedBlock.toCreatePayload()],
+        },
+        "deletes": <String, dynamic>{
+          "lectureIds": <int>[1921751],
+          "customBlockIds": <int>[11],
+        },
+        "updates": <String, dynamic>{
+          "customBlocks": <Map<String, dynamic>>[
+            <String, dynamic>{"id": 12, ...updatedBlock.toPayload()},
+          ],
+        },
+      });
+    },
+  );
 
   test("delete sends the timetable id in the v2 collection body", () async {
     adapter.register("DELETE", "/$API_V2_TIMETABLES_URL", <String, dynamic>{

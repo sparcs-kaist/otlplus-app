@@ -75,7 +75,7 @@ class IntentHandler: INExtension, ConfigurationIntentHandling {
         let data: [TimetableSummary]? = try? JSONDecoder().decode([TimetableSummary].self, from: (sharedDefaults?.data(forKey: "timetableSummaries")) ?? Data())
         var tables: [NextClassTimetable] = []
         
-        tables.append(NextClassTimetable(identifier: "0", display: NSLocale.current.language.languageCode?.identifier == "en" ? "My Table" : "내 시간표"))
+        tables.append(NextClassTimetable(identifier: "0", display: NSLocale.current.language.languageCode?.identifier == "en" ? "Academic Timetable" : "학사 시간표"))
         
         if let summaries = data {
             for summary in summaries {

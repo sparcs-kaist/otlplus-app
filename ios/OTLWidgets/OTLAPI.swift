@@ -15,7 +15,7 @@ struct URLs {
     static var sessionRefresh: String { base + "session/refresh" }
     static var apiMyTimetable: String { base + "api/v2/timetables/my-timetable" }
     static var apiTimetables: String { base + "api/v2/timetables" }
-    static var apiTimetable: String { base + "api/v2/timetables/{timetable_id}"}
+    static var apiTimetableItems: String { base + "api/v2/timetables/{timetable_id}/items"}
     static var apiSemesterCurrent: String { base + "api/v2/semesters/current" }
 }
 
@@ -34,9 +34,8 @@ struct Timetables: Codable, Hashable {
 struct Timetable: Codable, Hashable {
     var lectures: [Lecture]
     var customBlocks: [WidgetCustomBlock] = []
-    var hasCustomItems = true
 
-    enum CodingKeys: String, CodingKey { case lectures, timetableItems, customBlocks = "custom_blocks" }
+    enum CodingKeys: String, CodingKey { case lectures, customBlocks }
     init(lectures: [Lecture], customBlocks: [WidgetCustomBlock] = []) {
         self.lectures = lectures
         self.customBlocks = customBlocks
@@ -44,18 +43,12 @@ struct Timetable: Codable, Hashable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         lectures = try container.decode([Lecture].self, forKey: .lectures)
-        hasCustomItems = container.contains(.timetableItems) || container.contains(.customBlocks)
-        if container.contains(.timetableItems) {
-            let items = try container.decodeIfPresent([WidgetCustomItem].self, forKey: .timetableItems) ?? []
-            customBlocks = items.compactMap(\.data)
-        } else {
-            customBlocks = try container.decodeIfPresent([WidgetCustomBlock].self, forKey: .customBlocks) ?? []
-        }
+        customBlocks = try container.decode([WidgetCustomBlock].self, forKey: .customBlocks)
     }
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(lectures, forKey: .lectures)
-        try container.encode(customBlocks.map { WidgetCustomItem(kind: "custom", data: $0) }, forKey: .timetableItems)
+        try container.encode(customBlocks, forKey: .customBlocks)
     }
     var scheduleItems: [WidgetScheduleItem] {
         let lectureItems = lectures.map { WidgetScheduleItem(name: $0.name, subtitle: $0.subtitle, courseId: $0.courseId % 16, professors: $0.professors, classes: $0.classes.filter { $0.isValid }) }
@@ -104,21 +97,6 @@ struct WidgetCustomBlock: Codable, Hashable {
         try container.encode(times, forKey: .times)
     }
 }
-private struct WidgetCustomBlocksResponse: Decodable {
-    let custom_blocks: [WidgetCustomBlock]
-}
-private struct WidgetCustomItem: Codable, Hashable {
-    let kind: String
-    let data: WidgetCustomBlock?
-    enum CodingKeys: String, CodingKey { case kind, data }
-    init(kind: String, data: WidgetCustomBlock?) { self.kind = kind; self.data = data }
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        kind = try container.decode(String.self, forKey: .kind)
-        data = kind == "custom" ? try? container.decode(WidgetCustomBlock.self, forKey: .data) : nil
-    }
-}
-
 struct WidgetScheduleItem {
     let name: String
     let subtitle: String
@@ -289,28 +267,11 @@ class OTLAPI {
     }
 
     func getTimetable(timetableId: Int, completion: @escaping (Result<Timetable, Error>) -> Void) {
-        let url = URLs.apiTimetable.replacingOccurrences(
+        let url = URLs.apiTimetableItems.replacingOccurrences(
             of: "{timetable_id}",
             with: String(timetableId)
         )
-        request(url) { (result: Result<Timetable, Error>) in
-            switch result {
-            case .success(let timetable) where !timetable.hasCustomItems:
-                self.request(url + "/custom-blocks") { (blocks: Result<WidgetCustomBlocksResponse, Error>) in
-                    switch blocks {
-                    case .success(let response):
-                        var updated = timetable
-                        updated.customBlocks = response.custom_blocks
-                        updated.hasCustomItems = true
-                        completion(.success(updated))
-                    case .failure(let error):
-                        completion(.failure(error))
-                    }
-                }
-            default:
-                completion(result)
-            }
-        }
+        request(url, completion: completion)
     }
 
     func getCurrentSemester(completion: @escaping (Result<Semester, Error>) -> Void) {

@@ -108,6 +108,7 @@ void main() {
     final primary = Timetable.fromV2MyTimetable(
       <String, dynamic>{
         "lectures": <Map<String, dynamic>>[primaryJson],
+        "customBlocks": <dynamic>[],
       },
       year: semester.year,
       semester: semester.semester,
@@ -121,7 +122,7 @@ void main() {
     );
     final editable = Timetable.fromV2Detail(<String, dynamic>{
       "lectures": <Map<String, dynamic>>[editableJson],
-      "timetableItems": <dynamic>[],
+      "customBlocks": <dynamic>[],
     }, summary: summary);
     final repository = MainPageTimetableRepository(
       primary: primary,

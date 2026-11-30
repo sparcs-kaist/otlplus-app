@@ -36,7 +36,7 @@ struct SettingsView: View {
                         fetchTimetables()
                     }
                     Picker("시간표 선택", selection: self.$selectedTimetable) {
-                        Text("내 시간표")
+                        Text("학사 시간표")
                             .tag(0)
                         ForEach(0..<self.availableTimetables, id: \.self) { i in
                             Text("시간표 \(i+1)")

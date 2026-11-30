@@ -74,7 +74,7 @@ void main() {
         onAction: (_, __) {},
       ).scaffold,
     );
-    expect(find.text('내 시간표'), findsOneWidget);
+    expect(find.text('학사 시간표'), findsOneWidget);
     expect(find.text('월수금 시간표'), findsOneWidget);
     expect(find.text('이름 없음'), findsNWidgets(2));
     expect(find.text('시간표 1'), findsNothing);

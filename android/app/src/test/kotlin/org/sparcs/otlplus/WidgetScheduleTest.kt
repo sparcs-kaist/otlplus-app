@@ -8,8 +8,8 @@ import org.sparcs.otlplus.api.NextLectureData
 import org.sparcs.otlplus.api.TimetableData
 
 class WidgetScheduleTest {
-    private val custom = """{"kind":"custom","data":{"id":12,"block_name":"Study","place":"Library","day":0,"begin":60,"end":120,"times":[{"day":0,"begin":60,"end":120},{"day":6,"begin":1380,"end":1440}]}}"""
-    private fun table(lectures: String = "[]") = TimetableData("""{"lectures":$lectures,"timetableItems":[$custom]}""")
+    private val custom = """{"id":12,"block_name":"Study","place":"Library","day":0,"begin":60,"end":120,"times":[{"day":0,"begin":60,"end":120},{"day":6,"begin":1380,"end":1440}]}"""
+    private fun table(lectures: String = "[]") = TimetableData("""{"lectures":$lectures,"customBlocks":[$custom]}""")
     private fun date(day: Int, hour: Int, minute: Int) = Calendar.getInstance(TimeZone.getTimeZone("Asia/Seoul")).apply {
         set(2026, Calendar.SEPTEMBER, day, hour, minute, 0)
     }
@@ -51,7 +51,7 @@ class WidgetScheduleTest {
     @Test
     fun `event at current minute is included and past sole event wraps to next week`() {
         assertEquals("오늘 23:00", NextLectureData.getNextLecture(table(), date(27, 23, 0))!!.date)
-        val mondayOnly = TimetableData("""{"lectures":[],"timetableItems":[{"kind":"custom","data":{"id":1,"block_name":"Weekly","place":"","times":[{"day":0,"begin":60,"end":120}]}}]}""")
+        val mondayOnly = TimetableData("""{"lectures":[],"customBlocks":[{"id":1,"block_name":"Weekly","place":"","times":[{"day":0,"begin":60,"end":120}]}]}""")
         assertEquals("Weekly", NextLectureData.getNextLecture(mondayOnly, date(28, 2, 0))!!.name)
     }
 
@@ -59,6 +59,6 @@ class WidgetScheduleTest {
     fun `unscheduled lecture does not hide custom blocks and empty schedule is safe`() {
         val lectures = """[{"name":"No class","subtitle":"","courseId":9,"professors":[],"classes":[]}]"""
         assertEquals(2, table(lectures).schedule.size)
-        assertNull(NextLectureData.getNextLecture(TimetableData("""{"lectures":[],"timetableItems":[]}""")))
+        assertNull(NextLectureData.getNextLecture(TimetableData("""{"lectures":[],"customBlocks":[]}""")))
     }
 }

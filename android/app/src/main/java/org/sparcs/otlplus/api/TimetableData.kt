@@ -1,6 +1,5 @@
 package org.sparcs.otlplus.api
 
-import org.json.JSONArray
 import org.json.JSONObject
 
 /** A renderable occurrence, shared by grid and next-event widgets. */
@@ -42,11 +41,9 @@ class TimetableData(jsonString: String) {
             }
             Lecture(name, blocks, parsed.lastOrNull { !it.isCustom && it.name == name }?.place ?: "", professor, course)
         }
-        val items = json.optJSONArray("timetableItems") ?: JSONArray()
-        for (index in 0 until items.length()) {
-            val item = items.getJSONObject(index)
-            if (item.optString("kind") != "custom") continue
-            val block = item.getJSONObject("data")
+        val customBlocks = json.getJSONArray("customBlocks")
+        for (index in 0 until customBlocks.length()) {
+            val block = customBlocks.getJSONObject(index)
             val times = block.getJSONArray("times")
             for (timeIndex in 0 until times.length()) {
                 val time = times.getJSONObject(timeIndex)
