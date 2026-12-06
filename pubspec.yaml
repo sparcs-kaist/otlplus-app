@@ -1,7 +1,7 @@
 ---
 name: otlplus
 description: Online Timeplanner with Lectures Plus App @ KAIST
-version: 2.5.36+261130
+version: 2.5.37+261207
 environment:
   sdk: ">=3.8.0 <4.0.0"
   flutter: ">=3.32.0"
